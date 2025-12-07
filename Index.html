@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulasi Fotosintesis Bunga Mawar 3D</title>
+</style>
+<body>{ margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+</canvas>{ display: block; cursor: grab; }
+</canvas:active> { cursor: grabbing; }
+
+/* --- UI BARU: LEBIH BERSIH --- */
+        
+        /* 1. Teks Instruksi di Bawah (Akan hilang saat diklik) */
+         #instruction-overlay {
+            position: absolute;
+            bottom: 30px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            pointer-events: none; /* Agar klik tembus ke canvas */
+            transition: opacity 0.5s;
+        }
+        
+        #instruction-text {
+            background: rgba(0, 0, 0, 0.6);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 30px;
+            font-size: 1.1rem;
+            display: inline-block;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+            animation: float 2s infinite ease-in-out;
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-5px); }
+        }
+
+        /* 2. Kartu Penjelasan (Hanya muncul saat klik) */
+        #info-card {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            width: 280px;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            display: none; /* RAHASIA: Tersembunyi di awal */
+            opacity: 0;
+            transform: translateY(-20px);
+            transition: opacity 0.3s, transform 0.3s;
+            border-left: 6px solid #d6336c;
+        }
+
+        #info-card.show {
+            display: block;
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        #card-title {
+            margin: 0 0 10px 0;
+            color: #d6336c;
+            font-size: 1.3rem;
+            border-bottom: 2px solid #eee;
+            padding-bottom: 5px;
+        }
+
+        #card-content {
+            font-size: 0.9rem;
+            line-height: 1.5;
+            color: #333;
+            text-align: justify;
+        }
+
+        #close-btn {
+            position: absolute;
+            top: 10px;
+            right: 15px;
+            background: none;
+            border: none;
+            font-size: 1.2rem;
+            cursor: pointer;
+            color: #999;
+        }
+        #close-btn:hover { color: #d6336c; }
+
+        /* Legenda Kecil di dalam kartu */
+        #card-legend {
+            margin-top: 15px;
+            padding-top: 10px;
+            border-top: 1px dashed #ccc;
+            font-size: 0.8rem;
+        }
+
+        .dot { height: 10px; width: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: middle;}
+        .legend-water { background-color: #00BFFF; }
+        .legend-sun { background-color: #FFFF00; border: 1px solid #ccc;}
+        .legend-co2 { background-color: #A9A9A9; }
+        .legend-o2 { background-color: #90EE90; }
+
+        /* Loading Screen */
+        #loading {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #fff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 999;
+            font-size: 1.5rem;
+            color: #d6336c;
+        }
+        
+        /* Tooltip Kursor */
+        #hover-tooltip {
+            position: absolute;
+            display: none;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 6px 12px;
+            border-radius: 4px;
+            font-size: 0.85rem;
+            pointer-events: none;
+            z-index: 1000;
+            white-space: nowrap;
+        }
+    </style>
+    <!-- Import Three.js via CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div id="loading">Memuat Simulasi Mawar...</div>
+    <div id="hover-tooltip"></div>
+
+    <!-- Instruksi Awal (Akan hilang saat interaksi) -->
+    <div id="instruction-overlay">
+        <div id="instruction-text">🖱️ Klik <strong>Akar</strong>, <strong>Daun</strong>, atau <strong>Bunga</strong> untuk melihat prosesnya</div>
+    </div>
+
+    <!-- Kartu Penjelasan (Muncul saat klik) -->
+    <div id="info-card">
+        <button id="close-btn" onclick="closeCard()">×</button>
+        <h2 id="card-title">Judul</h2>
+        <div id="card-content">Isi penjelasan...</div>
+        <div id="card-legend">
+            <!-- Legenda akan berubah dinamis sesuai konteks -->
+        </div>
+    </div>
+
+    <script>
+        // --- VARIABLES ---
+        let scene, camera, renderer, controls;
+        let roseGroup, rootGroup, leafGroup;
+        let particles = [];
+        let raycaster, mouse; 
+        
+        // Configuration
+        const stemHeight = 15;
+        const stemRadius = 0.2;
+        
+        let currentFocus = 'overview';
+        let isCardOpen = false;
+
+        function init() {
+            // 1. SCENE
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB); 
+            scene.fog = new THREE.Fog(0x87CEEB, 20, 100);
+
+            // 2. CAMERA
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 10, 30);
+
+            // 3. RENDERER
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            // 4. CONTROLS
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = Math.PI; 
+            controls.minDistance = 2;
+            controls.maxDistance = 50;
+
+            // 5. INTERACTION
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+            
+            window.addEventListener('resize', onWindowResize);
+            window.addEventListener('click', onMouseClick);
+            window.addEventListener('mousemove', onMouseMove);
+
+            // 6. LIGHTING
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+
+            const sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+            sunLight.position.set(10, 20, 10);
+            sunLight.castShadow = true;
+            scene.add(sunLight);
+
+            // 7. OBJECTS
+            createGround();
+            createSun();
+            createRosePlant();
+
+            document.getElementById('loading').style.display = 'none';
+
+            animate();
+        }
+
+        function createGround() {
+            const groundGeo = new THREE.CircleGeometry(30, 64);
+            const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b5e2b, roughness: 1, side: THREE.DoubleSide });
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            ground.userData.part = 'overview'; // Klik tanah untuk reset/overview
+            scene.add(ground);
+
+            const soilGeo = new THREE.CylinderGeometry(30, 30, 15, 64);
+            const soilMat = new THREE.MeshBasicMaterial({ color: 0x3d2817, transparent: true, opacity: 0.3 });
+            const soil = new THREE.Mesh(soilGeo, soilMat);
+            soil.position.y = -7.5;
+            soil.userData.part = 'roots';
+            scene.add(soil);
+        }
+
+        function createSun() {
+            const sunGeo = new THREE.SphereGeometry(3, 32, 32);
+            const sunMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+            const sun = new THREE.Mesh(sunGeo, sunMat);
+            sun.position.set(15, 25, -10);
+            scene.add(sun);
+            
+            const glowGeo = new THREE.SphereGeometry(4, 32, 32);
+            const glowMat = new THREE.MeshBasicMaterial({ color: 0xffff00, transparent: true, opacity: 0.3 });
+            const glow = new THREE.Mesh(glowGeo, glowMat);
+            sun.add(glow);
+        }
+
+        function createRosePlant() {
+            roseGroup = new THREE.Group();
+            scene.add(roseGroup);
+
+            // STEM
+            const stemGeo = new THREE.CylinderGeometry(stemRadius, stemRadius * 1.5, stemHeight, 16);
+            const stemMat = new THREE.MeshStandardMaterial({ color: 0x228B22 });
+            const stem = new THREE.Mesh(stemGeo, stemMat);
+            stem.position.y = stemHeight / 2;
+            stem.castShadow = true;
+            stem.userData.part = 'overview';
+            roseGroup.add(stem);
+
+            // Thorns
+            for(let i=0; i<15; i++) {
+                const thornGeo = new THREE.ConeGeometry(0.08, 0.4, 8);
+                const thornMat = new THREE.MeshStandardMaterial({ color: 0x4a2e16 });
+                const thorn = new THREE.Mesh(thornGeo, thornMat);
+                thorn.position.y = Math.random() * stemHeight;
+                thorn.rotation.z = Math.PI / 2;
+                thorn.rotation.y = Math.random() * Math.PI * 2;
+                thorn.translateX(stemRadius - 0.05);
+                roseGroup.add(thorn);
+            }
+
+            // ROOTS
+            rootGroup = new THREE.Group();
+            roseGroup.add(rootGroup);
+            
+            function createRootBranch(startX, startY, startZ, length, thickness, angleX, angleZ) {
+                const geometry = new THREE.CylinderGeometry(thickness, thickness * 0.5, length, 8);
+                const material = new THREE.MeshStandardMaterial({ color: 0xD2B48C });
+                const root = new THREE.Mesh(geometry, material);
+                root.position.set(startX, startY - length/2, startZ);
+                root.rotation.x = angleX;
+                root.rotation.z = angleZ;
+                root.userData.part = 'roots'; 
+                rootGroup.add(root);
+                return { x: startX + Math.sin(angleZ) * length, y: startY - length, z: startZ + Math.sin(angleX) * length };
+            }
+
+            createRootBranch(0, 0, 0, 8, 0.3, 0, 0);
+            
+            for(let i = 0; i < 8; i++) {
+                const angle = (i / 8) * Math.PI * 2;
+                const length = 4 + Math.random() * 3;
+                const tilt = 0.5 + Math.random() * 0.5;
+                const r = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.15, 0.05, length, 8),
+                    new THREE.MeshStandardMaterial({ color: 0xD2B48C })
+                );
+                r.position.y = -1 - Math.random();
+                r.rotation.y = angle;
+                r.rotation.z = tilt;
+                r.translateY(-length/2);
+                r.userData.part = 'roots';
+                rootGroup.add(r);
+            }
+
+            // LEAVES
+            leafGroup = new THREE.Group();
+            roseGroup.add(leafGroup);
+
+            const leafPositions = [4, 6, 8, 10, 12];
+            leafPositions.forEach((yPos, index) => {
+                const isEven = index % 2 === 0;
+                createLeaf(yPos, isEven ? Math.PI / 4 : -Math.PI / 4, index * 1.5);
+            });
+
+            // FLOWER
+            createFlowerHead();
+        }
+
+        function createLeaf(y, rotZ, rotY) {
+            const shape = new THREE.Shape();
+            shape.moveTo(0,0);
+            shape.bezierCurveTo(0.5, 0.5, 1.5, 0.5, 2, 0);
+            shape.bezierCurveTo(1.5, -0.5, 0.5, -0.5, 0, 0);
+
+            const geometry = new THREE.ShapeGeometry(shape);
+            const material = new THREE.MeshStandardMaterial({ color: 0x32CD32, side: THREE.DoubleSide, roughness: 0.6 });
+            const leaf = new THREE.Mesh(geometry, material);
+            leaf.position.y = y;
+            leaf.rotation.y = rotY;
+            leaf.rotation.z = rotZ;
+            leaf.geometry.translate(0.2, 0, 0); 
+            leaf.castShadow = true;
+            leaf.receiveShadow = true;
+            leaf.userData.part = 'leaves';
+            leafGroup.add(leaf);
+        }
+
+        function createFlowerHead() {
+            const flowerGroup = new THREE.Group();
+            flowerGroup.position.y = stemHeight;
+            roseGroup.add(flowerGroup);
+
+            const petalMat = new THREE.MeshStandardMaterial({ color: 0xe3242b, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.1 });
+
+            for (let i = 0; i < 20; i++) {
+                const geometry = new THREE.SphereGeometry(1.5, 16, 16, 0, Math.PI * 2, 0, Math.PI/3);
+                const petal = new THREE.Mesh(geometry, petalMat);
+                const scale = 0.2 + (i * 0.08);
+                petal.scale.set(scale, scale, scale);
+                petal.rotation.x = Math.random() * 0.5;
+                petal.rotation.y = (i * 137.5) * (Math.PI / 180);
+                petal.rotation.z = Math.random() * 0.2;
+                petal.position.y = i * 0.05;
+                petal.userData.part = 'flower';
+                flowerGroup.add(petal);
+            }
+            
+            for(let i=0; i<5; i++) {
+                const sepalGeo = new THREE.ConeGeometry(0.2, 2, 4);
+                const sepalMat = new THREE.MeshStandardMaterial({ color: 0x228B22 });
+                const sepal = new THREE.Mesh(sepalGeo, sepalMat);
+                sepal.rotation.x = Math.PI * 0.8;
+                sepal.rotation.y = (i / 5) * Math.PI * 2;
+                sepal.translateY(1);
+                sepal.userData.part = 'flower';
+                flowerGroup.add(sepal);
+            }
+        }
+
+        // PARTICLES
+        function createParticle(type) {
+            let color, size, startPos;
+            if (type === 'water') {
+                color = 0x00BFFF; size = 0.15;
+                const angle = Math.random() * Math.PI * 2;
+                const radius = Math.random() * 3;
+                startPos = new THREE.Vector3(Math.cos(angle)*radius, -8 + Math.random()*4, Math.sin(angle)*radius);
+            } else if (type === 'sun') {
+                color = 0xFFFF00; size = 0.1;
+                startPos = new THREE.Vector3(10 + Math.random()*2, 20 + Math.random(), -10 + Math.random()*2);
+            } else if (type === 'co2') {
+                color = 0xA9A9A9; size = 0.1;
+                startPos = new THREE.Vector3((Math.random()-0.5)*10, 4 + Math.random()*8, (Math.random()-0.5)*10);
+            } else if (type === 'o2') {
+                color = 0x90EE90; size = 0.15;
+                startPos = new THREE.Vector3(0, 5 + Math.random()*5, 0); 
+            }
+
+            const geo = new THREE.SphereGeometry(size, 8, 8);
+            const mat = new THREE.MeshBasicMaterial({ color: color });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.copy(startPos);
+            mesh.userData = { type: type, life: 0, maxLife: 200 + Math.random() * 100, isParticle: true };
+            scene.add(mesh);
+            particles.push(mesh);
+        }
+
+        function updateParticles() {
+            if (Math.random() < 0.1) createParticle('water');
+            if (Math.random() < 0.2) createParticle('sun');
+            if (Math.random() < 0.05) createParticle('co2');
+            if (Math.random() < 0.05) createParticle('o2');
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.userData.life++;
+                if (p.userData.type === 'water') {
+                    if (p.position.y < 0) { p.position.x *= 0.98; p.position.z *= 0.98; p.position.y += 0.08; } 
+                    else if (p.position.y < 12) { p.position.y += 0.1; p.position.x += (Math.random()-0.5)*0.05; } 
+                    else { p.material.opacity -= 0.05; p.scale.multiplyScalar(0.9); }
+                } else if (p.userData.type === 'sun') {
+                    const target = new THREE.Vector3(0, 8, 0); const dir = target.sub(p.position).normalize();
+                    p.position.add(dir.multiplyScalar(0.3));
+                    if (p.position.distanceTo(new THREE.Vector3(0,8,0)) < 2) p.scale.multiplyScalar(0.8);
+                } else if (p.userData.type === 'co2') {
+                    const dir = new THREE.Vector3(0 - p.position.x, 0, 0 - p.position.z).normalize();
+                    p.position.add(dir.multiplyScalar(0.05));
+                    if (Math.abs(p.position.x) < 1 && Math.abs(p.position.z) < 1) p.scale.multiplyScalar(0.9);
+                } else if (p.userData.type === 'o2') {
+                    p.position.y += 0.02; p.position.x += (Math.random()-0.5) * 0.1; p.position.z += (Math.random()-0.5) * 0.1;
+                }
+                if (p.userData.life > p.userData.maxLife || p.scale.x < 0.01) { scene.remove(p); particles.splice(i, 1); }
+            }
+        }
+
+        // --- INTERACTION LOGIC ---
+        
+        function onMouseMove(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(scene.children, true);
+            
+            let hoveredObj = null;
+            for(let i=0; i<intersects.length; i++) {
+                if(intersects[i].object.userData.part) {
+                    hoveredObj = intersects[i].object;
+                    break;
+                }
+            }
+            
+            const tooltip = document.getElementById('hover-tooltip');
+            if (hoveredObj && !isCardOpen) {
+                document.body.style.cursor = 'pointer';
+                tooltip.style.display = 'block';
+                tooltip.style.left = (event.clientX + 15) + 'px';
+                tooltip.style.top = (event.clientY + 15) + 'px';
+                
+                const part = hoveredObj.userData.part;
+                if(part === 'roots') tooltip.innerText = "Klik Akar";
+                else if(part === 'leaves') tooltip.innerText = "Klik Daun";
+                else if(part === 'flower') tooltip.innerText = "Klik Bunga";
+                else tooltip.innerText = "Klik Tumbuhan";
+            } else {
+                document.body.style.cursor = 'grab';
+                tooltip.style.display = 'none';
+            }
+        }
+
+        function onMouseClick(event) {
+            // Jika klik tombol close, abaikan raycaster
+            if (event.target.closest('#info-card')) return;
+
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(scene.children, true);
+
+            for (let i = 0; i < intersects.length; i++) {
+                const object = intersects[i].object;
+                if (object.userData.part) {
+                    setFocus(object.userData.part);
+                    // Hide instruction permanently after first interaction
+                    document.getElementById('instruction-overlay').style.opacity = '0';
+                    return;
+                }
+            }
+            
+            // Jika klik ruang kosong, reset ke overview tanpa menampilkan kartu
+            if (intersects.length === 0) {
+                 closeCard();
+                 moveCamera({x: 0, y: 10, z: 30}, {x: 0, y: 5, z: 0});
+                 currentFocus = 'overview';
+            }
+        }
+        
+        window.closeCard = function() {
+            const card = document.getElementById('info-card');
+            card.classList.remove('show');
+            setTimeout(() => { card.style.display = 'none'; }, 300);
+            isCardOpen = false;
+        };
+
+        window.setFocus = function(part) {
+            currentFocus = part;
+            const card = document.getElementById('info-card');
+            const titleEl = document.getElementById('card-title');
+            const contentEl = document.getElementById('card-content');
+            const legendEl = document.getElementById('card-legend');
+            
+            // Show Card
+            card.style.display = 'block';
+            // Trigger reflow for transition
+            card.offsetHeight; 
+            card.classList.add('show');
+            isCardOpen = true;
+
+            switch(part) {
+                case 'roots':
+                    moveCamera({x: 5, y: -5, z: 5}, {x: 0, y: -4, z: 0});
+                    titleEl.innerText = "1. Penyerapan Air (Akar)";
+                    contentEl.innerHTML = "Tumbuhan membutuhkan bahan bakar utama. <strong>Air</strong> diserap oleh <strong>akar</strong> dari dalam tanah, lalu diangkut naik melewati batang menuju daun.";
+                    legendEl.innerHTML = "<span class='dot legend-water'></span> Partikel Biru = Air (H₂O)";
+                    break;
+                case 'leaves':
+                    moveCamera({x: 5, y: 8, z: 5}, {x: 0, y: 7, z: 0});
+                    titleEl.innerText = "2. Memasak (Daun)";
+                    contentEl.innerHTML = "Daun adalah 'dapur' tumbuhan. Di sini, klorofil menangkap <strong>Sinar Matahari</strong> dan daun menghirup <strong>Karbon Dioksida (CO₂)</strong> dari udara untuk memasak makanan.";
+                    legendEl.innerHTML = "<span class='dot legend-sun'></span> Kuning = Matahari <br> <span class='dot legend-co2'></span> Abu-abu = Karbon Dioksida";
+                    break;
+                case 'flower':
+                    moveCamera({x: 2, y: 18, z: 4}, {x: 0, y: 15, z: 0});
+                    titleEl.innerText = "3. Hasil (Bunga & Oksigen)";
+                    contentEl.innerHTML = "Hasil masakan tadi menjadi energi agar <strong>Bunga</strong> bisa mekar indah. Tumbuhan juga membuang sisa proses berupa <strong>Oksigen (O₂)</strong> yang kita hirup.";
+                    legendEl.innerHTML = "<span class='dot legend-o2'></span> Hijau Muda = Oksigen (O₂)";
+                    break;
+                case 'overview':
+                default:
+                    moveCamera({x: 0, y: 10, z: 30}, {x: 0, y: 5, z: 0});
+                    titleEl.innerText = "Apa itu Fotosintesis?";
+                    contentEl.innerHTML = "<strong>Fotosintesis</strong> adalah cara tumbuhan makan. <br><br>Air + CO₂ + Cahaya = Makanan + Oksigen.<br><br>Tanpa proses ini, tidak ada oksigen untuk kita bernapas!";
+                    legendEl.innerHTML = "Klik bagian tumbuhan untuk detail.";
+                    break;
+            }
+        };
+
+        // Animation Helpers
+        let cameraTargetPos = null;
+        let controlsTarget = null;
+        
+        function moveCamera(pos, lookAt) {
+            cameraTargetPos = new THREE.Vector3(pos.x, pos.y, pos.z);
+            controlsTarget = new THREE.Vector3(lookAt.x, lookAt.y, lookAt.z);
+        }
+
+        function updateCamera() {
+            if (cameraTargetPos) {
+                camera.position.lerp(cameraTargetPos, 0.05);
+                controls.target.lerp(controlsTarget, 0.05);
+                if (camera.position.distanceTo(cameraTargetPos) < 0.1) {
+                    cameraTargetPos = null;
+                }
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            updateParticles();
+            updateCamera();
+            
+            if (currentFocus === 'overview' && !cameraTargetPos) {
+                 roseGroup.rotation.y += 0.001;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        init();
+
+    </script>
+</body>
+</html>
